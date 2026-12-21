@@ -195,27 +195,26 @@ def normalize99(Y, lower=1, upper=99, copy=True, downsample=False):
 
 
 def normalize99_tile(img, blocksize=100, lower=1., upper=99., tile_overlap=0.1,
-                     norm3D=False, smooth3D=1, is3D=False):
-    """Compute normalization like normalize99 function but in tiles.
+                     norm3D=False, smooth3D=0):
+    """Compute normalization like normalize99 function but in tiles, for a single channel.
 
     Args:
-        img (numpy.ndarray): Array of shape (Lz x) Ly x Lx (x nchan) containing the image.
+        img (numpy.ndarray): Single-channel array of shape Ly x Lx, or Lz x Ly x Lx for a z-stack.
         blocksize (float, optional): Size of tiles. Defaults to 100.
         lower (float, optional): Lower percentile for normalization. Defaults to 1.0.
         upper (float, optional): Upper percentile for normalization. Defaults to 99.0.
         tile_overlap (float, optional): Fraction of overlap of tiles. Defaults to 0.1.
         norm3D (bool, optional): Use same tiled normalization for each z-plane. Defaults to False.
-        smooth3D (int, optional): Smoothing factor for 3D normalization. Defaults to 1.
-        is3D (bool, optional): Set to True if image is a 3D stack. Defaults to False.
+        smooth3D (int, optional): Standard deviation (in planes) of gaussian smoothing of the tile normalization values across z, only used when norm3D is False; 0 turns it off. Defaults to 0.
 
     Returns:
-        numpy.ndarray: Normalized image array of shape (Lz x) Ly x Lx (x nchan).
+        numpy.ndarray: Normalized float32 array of the same shape as img (the input is not modified).
     """
-    is1c = True if img.ndim == 2 or (is3D and img.ndim == 3) else False
-    is3D = True if img.ndim > 3 or (is3D and img.ndim == 3) else False
-    img = img[..., np.newaxis] if is1c else img
-    img = img[np.newaxis, ...] if img.ndim == 3 else img
-    Lz, Ly, Lx, nchan = img.shape
+    if img.ndim not in (2, 3):
+        raise ValueError(f"normalize99_tile expects a single-channel image of shape Ly x Lx or Lz x Ly x Lx, got shape {img.shape}")
+    is2D = img.ndim == 2
+    img = img[np.newaxis] if is2D else img
+    Lz, Ly, Lx = img.shape
 
     tile_overlap = min(0.5, max(0.05, tile_overlap))
     blocksizeY, blocksizeX = min(blocksize, Ly), min(blocksize, Lx)
@@ -228,92 +227,68 @@ def normalize99_tile(img, blocksize=100, lower=1., upper=99., tile_overlap=0.1,
         (1. + 2 * tile_overlap) * Lx / blocksize))
     ystart = np.linspace(0, Ly - blocksizeY, ny).astype(int)
     xstart = np.linspace(0, Lx - blocksizeX, nx).astype(int)
-    ysub = []
-    xsub = []
-    for j in range(len(ystart)):
-        for i in range(len(xstart)):
-            ysub.append([ystart[j], ystart[j] + blocksizeY])
-            xsub.append([xstart[i], xstart[i] + blocksizeX])
 
-    x01_tiles_z = []
-    x99_tiles_z = []
+    x01_tiles_z = np.zeros((Lz, ny, nx), "float32")
+    x99_tiles_z = np.zeros((Lz, ny, nx), "float32")
     for z in range(Lz):
-        IMG = np.zeros((len(ystart), len(xstart), blocksizeY, blocksizeX, nchan),
-                       "float32")
-        k = 0
-        for j in range(len(ystart)):
-            for i in range(len(xstart)):
-                IMG[j, i] = img[z, ysub[k][0]:ysub[k][1], xsub[k][0]:xsub[k][1], :]
-                k += 1
-        x01_tiles = np.percentile(IMG, lower, axis=(-3, -2))
-        x99_tiles = np.percentile(IMG, upper, axis=(-3, -2))
+        IMG = np.zeros((ny, nx, blocksizeY, blocksizeX), "float32")
+        for j in range(ny):
+            for i in range(nx):
+                IMG[j, i] = img[z, ystart[j]:ystart[j] + blocksizeY,
+                                xstart[i]:xstart[i] + blocksizeX]
+        x01_tiles = np.percentile(IMG, lower, axis=(-2, -1))
+        x99_tiles = np.percentile(IMG, upper, axis=(-2, -1))
 
         # fill areas with small differences with neighboring squares
-        to_fill = np.zeros(x01_tiles.shape[:2], "bool")
-        for c in range(nchan):
-            to_fill = x99_tiles[:, :, c] - x01_tiles[:, :, c] < +1e-3
-            if to_fill.sum() > 0 and to_fill.sum() < x99_tiles[:, :, c].size:
-                fill_vals = np.nonzero(to_fill)
-                fill_neigh = np.nonzero(~to_fill)
-                nearest_neigh = (
-                    (fill_vals[0] - fill_neigh[0][:, np.newaxis])**2 +
-                    (fill_vals[1] - fill_neigh[1][:, np.newaxis])**2).argmin(axis=0)
-                x01_tiles[fill_vals[0], fill_vals[1],
-                          c] = x01_tiles[fill_neigh[0][nearest_neigh],
-                                         fill_neigh[1][nearest_neigh], c]
-                x99_tiles[fill_vals[0], fill_vals[1],
-                          c] = x99_tiles[fill_neigh[0][nearest_neigh],
-                                         fill_neigh[1][nearest_neigh], c]
-            elif to_fill.sum() > 0 and to_fill.sum() == x99_tiles[:, :, c].size:
-                x01_tiles[:, :, c] = 0
-                x99_tiles[:, :, c] = 1
-        x01_tiles_z.append(x01_tiles)
-        x99_tiles_z.append(x99_tiles)
+        to_fill = x99_tiles - x01_tiles < 1e-3
+        if to_fill.sum() > 0 and to_fill.sum() < to_fill.size:
+            fill_vals = np.nonzero(to_fill)
+            fill_neigh = np.nonzero(~to_fill)
+            nearest_neigh = (
+                (fill_vals[0] - fill_neigh[0][:, np.newaxis])**2 +
+                (fill_vals[1] - fill_neigh[1][:, np.newaxis])**2).argmin(axis=0)
+            x01_tiles[fill_vals] = x01_tiles[fill_neigh[0][nearest_neigh],
+                                             fill_neigh[1][nearest_neigh]]
+            x99_tiles[fill_vals] = x99_tiles[fill_neigh[0][nearest_neigh],
+                                             fill_neigh[1][nearest_neigh]]
+        elif to_fill.sum() == to_fill.size:
+            x01_tiles[:] = 0
+            x99_tiles[:] = 1
+        x01_tiles_z[z] = x01_tiles
+        x99_tiles_z[z] = x99_tiles
 
-    x01_tiles_z = np.array(x01_tiles_z)
-    x99_tiles_z = np.array(x99_tiles_z)
-    # do not smooth over z-axis if not normalizing separately per plane
-    for a in range(2):
+    # smooth tile values across neighboring tiles in y and x
+    for a in range(1, 3):
         x01_tiles_z = gaussian_filter1d(x01_tiles_z, 1, axis=a)
         x99_tiles_z = gaussian_filter1d(x99_tiles_z, 1, axis=a)
-    if norm3D:
-        smooth3D = 1 if smooth3D == 0 else smooth3D
-        x01_tiles_z = gaussian_filter1d(x01_tiles_z, smooth3D, axis=a)
-        x99_tiles_z = gaussian_filter1d(x99_tiles_z, smooth3D, axis=a)
+    # smooth over z only when normalizing each plane separately
+    if not norm3D and smooth3D > 0 and Lz > 1:
+        x01_tiles_z = gaussian_filter1d(x01_tiles_z, smooth3D, axis=0)
+        x99_tiles_z = gaussian_filter1d(x99_tiles_z, smooth3D, axis=0)
 
     if not norm3D and Lz > 1:
-        x01 = np.zeros((len(x01_tiles_z), Ly, Lx, nchan), "float32")
-        x99 = np.zeros((len(x01_tiles_z), Ly, Lx, nchan), "float32")
+        x01 = np.zeros((Lz, Ly, Lx), "float32")
+        x99 = np.zeros((Lz, Ly, Lx), "float32")
         for z in range(Lz):
-            x01_rsz = cv2.resize(x01_tiles_z[z], (Lx, Ly),
-                                 interpolation=cv2.INTER_LINEAR)
-            x01[z] = x01_rsz[..., np.newaxis] if nchan == 1 else x01_rsz
-            x99_rsz = cv2.resize(x99_tiles_z[z], (Lx, Ly),
-                                 interpolation=cv2.INTER_LINEAR)
-            x99[z] = x99_rsz[..., np.newaxis] if nchan == 1 else x01_rsz
+            x01[z] = cv2.resize(x01_tiles_z[z], (Lx, Ly),
+                                interpolation=cv2.INTER_LINEAR)
+            x99[z] = cv2.resize(x99_tiles_z[z], (Lx, Ly),
+                                interpolation=cv2.INTER_LINEAR)
         if (x99 - x01).min() < 1e-3:
             raise ZeroDivisionError(
                 "cannot use norm3D=False with tile_norm, sample is too sparse; set norm3D=True or tile_norm=0"
             )
     else:
+        # same normalization for every plane, broadcast over z
         x01 = cv2.resize(x01_tiles_z.mean(axis=0), (Lx, Ly),
                          interpolation=cv2.INTER_LINEAR)
         x99 = cv2.resize(x99_tiles_z.mean(axis=0), (Lx, Ly),
                          interpolation=cv2.INTER_LINEAR)
-        if x01.ndim < 3:
-            x01 = x01[..., np.newaxis]
-            x99 = x99[..., np.newaxis]
-
-    if is1c:
-        img, x01, x99 = img.squeeze(), x01.squeeze(), x99.squeeze()
-    elif not is3D:
-        img, x01, x99 = img[0], x01[0], x99[0]
 
     # normalize
-    img -= x01 
-    img /= (x99 - x01)
+    img_norm = (img.astype("float32") - x01) / (x99 - x01)
 
-    return img
+    return img_norm[0] if is2D else img_norm
 
 
 def gaussian_kernel(sigma, Ly, Lx, device=torch.device("cpu")):
@@ -339,48 +314,46 @@ def gaussian_kernel(sigma, Ly, Lx, device=torch.device("cpu")):
 
 
 def smooth_sharpen_img(img, smooth_radius=6, sharpen_radius=12,
-                       device=torch.device("cpu"), is3D=False):
-    """Sharpen blurry images with surround subtraction and/or smooth noisy images.
+                       device=torch.device("cpu")):
+    """Sharpen blurry images with surround subtraction and/or smooth noisy images, for a single channel.
 
     Args:
-        img (float32): Array that's (Lz x) Ly x Lx (x nchan).
+        img (numpy.ndarray): Single-channel array of shape Ly x Lx, or Lz x Ly x Lx for a z-stack
+            (each plane is filtered separately).
         smooth_radius (float, optional): Size of gaussian smoothing filter, recommended to be 1/10-1/4 of cell diameter
             (if also sharpening, should be 2-3x smaller than sharpen_radius). Defaults to 6.
         sharpen_radius (float, optional): Size of gaussian surround filter, recommended to be 1/8-1/2 of cell diameter
             (if also smoothing, should be 2-3x larger than smooth_radius). Defaults to 12.
         device (torch.device, optional): Device on which to perform sharpening.
             Will be faster on GPU but need to ensure GPU has RAM for image. Defaults to torch.device("cpu").
-        is3D (bool, optional): If image is 3D stack (only necessary to set if img.ndim==3). Defaults to False.
 
     Returns:
-        img_sharpen (float32): Array that's (Lz x) Ly x Lx (x nchan).
+        img_sharpen (float32): Array of the same shape as img (the input is not modified).
     """
-    img_sharpen = torch.from_numpy(img.astype("float32")).to(device)
-    shape = img_sharpen.shape
+    if img.ndim not in (2, 3):
+        raise ValueError(f"smooth_sharpen_img expects a single-channel image of shape Ly x Lx or Lz x Ly x Lx, got shape {img.shape}")
+    if smooth_radius <= 0 and sharpen_radius <= 0:
+        return img.astype("float32")
 
-    is1c = True if img_sharpen.ndim == 2 or (is3D and img_sharpen.ndim == 3) else False
-    is3D = True if img_sharpen.ndim > 3 or (is3D and img_sharpen.ndim == 3) else False
-    img_sharpen = img_sharpen.unsqueeze(-1) if is1c else img_sharpen
-    img_sharpen = img_sharpen.unsqueeze(0) if img_sharpen.ndim == 3 else img_sharpen
-    Lz, Ly, Lx, nchan = img_sharpen.shape
+    is2D = img.ndim == 2
+    img_sharpen = torch.from_numpy(img.astype("float32")).to(device)
+    img_sharpen = img_sharpen.unsqueeze(0) if is2D else img_sharpen
+    Lz, Ly, Lx = img_sharpen.shape
 
     if smooth_radius > 0:
         kernel = gaussian_kernel(smooth_radius, Ly, Lx, device=device)
         if sharpen_radius > 0:
             kernel += -1 * gaussian_kernel(sharpen_radius, Ly, Lx, device=device)
-    elif sharpen_radius > 0:
+    else:
         kernel = -1 * gaussian_kernel(sharpen_radius, Ly, Lx, device=device)
         kernel[Ly // 2, Lx // 2] = 1
 
-    fhp = fft2(kernel)
+    fhp = torch.conj(fft2(kernel))
     for z in range(Lz):
-        for c in range(nchan):
-            img_filt = torch.real(ifft2(
-                fft2(img_sharpen[z, :, :, c]) * torch.conj(fhp)))
-            img_filt = fftshift(img_filt)
-            img_sharpen[z, :, :, c] = img_filt
+        img_filt = torch.real(ifft2(fft2(img_sharpen[z]) * fhp))
+        img_sharpen[z] = fftshift(img_filt)
 
-    img_sharpen = img_sharpen.reshape(shape)
+    img_sharpen = img_sharpen[0] if is2D else img_sharpen
     return img_sharpen.cpu().numpy()
 
 
@@ -534,44 +507,58 @@ def convert_image(x, channel_axis=None, z_axis=None, do_3D=False):
 
 def normalize_img(img, normalize=True, norm3D=True, invert=False, lowhigh=None,
                   percentile=(1., 99.), sharpen_radius=0, smooth_radius=0,
-                  tile_norm_blocksize=0, tile_norm_smooth3D=1, axis=-1):
+                  tile_norm_blocksize=0, tile_norm_smooth3D=0, axis=-1):
     """Normalize each channel of the image with optional inversion, smoothing, and sharpening.
 
     Args:
-        img (ndarray): The input image. It should have at least 3 dimensions.
-            If it is 4-dimensional, it assumes the first non-channel axis is the Z dimension.
-        normalize (bool, optional): Whether to perform normalization. Defaults to True.
+        img (ndarray): The input image with a channel axis, Ly x Lx x nchan or Lz x Ly x Lx x nchan
+            (channel axis set by ``axis``). If it is 4-dimensional, it assumes the first non-channel
+            axis is the Z dimension. The input is not modified.
+        normalize (bool, optional): Whether to perform normalization. If False, the input image is
+            returned as is and all other parameters are ignored (except ``invert``, which raises an error).
+            Defaults to True.
         norm3D (bool, optional): Whether to normalize in 3D. If True, the entire 3D stack will
-            be normalized per channel. If False, normalization is applied per Z-slice. Defaults to False.
+            be normalized per channel. If False, normalization is applied per Z-slice. Defaults to True.
         invert (bool, optional): Whether to invert the image. Useful if cells are dark instead of bright.
             Defaults to False.
         lowhigh (tuple or ndarray, optional): The lower and upper bounds for normalization.
             Can be a tuple of two values (applied to all channels) or an array of shape (nchan, 2)
-            for per-channel normalization. Incompatible with smoothing and sharpening.
-            Defaults to None.
+            for per-channel normalization. If given, percentile, smoothing, sharpening and tile
+            normalization are ignored. Defaults to None.
         percentile (tuple, optional): The lower and upper percentiles for normalization. If provided, it should be
             a tuple of two values. Each value should be between 0 and 100. Defaults to (1.0, 99.0).
-        sharpen_radius (int, optional): The radius for sharpening the image. Defaults to 0.
-        smooth_radius (int, optional): The radius for smoothing the image. Defaults to 0.
-        tile_norm_blocksize (int, optional): The block size for tile-based normalization. Defaults to 0.
-        tile_norm_smooth3D (int, optional): The smoothness factor for tile-based normalization in 3D. Defaults to 1.
+        sharpen_radius (int, optional): The radius for sharpening the image, applied to each channel
+            and z-plane separately (see smooth_sharpen_img). Defaults to 0.
+        smooth_radius (int, optional): The radius for smoothing the image, applied to each channel
+            and z-plane separately (see smooth_sharpen_img). Defaults to 0.
+        tile_norm_blocksize (int, optional): The block size for tile-based normalization, applied to each
+            channel separately (see normalize99_tile); 0 turns it off. Defaults to 0.
+        tile_norm_smooth3D (int, optional): Standard deviation (in planes) of gaussian smoothing of the tile normalization values across z, only used when norm3D is False and tile_norm_blocksize > 0; 0 turns it off. Defaults to 0.
         axis (int, optional): The channel axis to loop over for normalization. Defaults to -1.
 
     Returns:
-        ndarray: The normalized image of the same size.
+        ndarray: The normalized float32 image of the same size (a new array, unless normalize is False). Channels with no
+            range of intensities are set to zero.
 
     Raises:
         ValueError: If the image has less than 3 dimensions.
         ValueError: If the provided lowhigh or percentile values are invalid.
-        ValueError: If the image is inverted without normalization.
+        ValueError: If invert is True and normalize is False.
 
     """
+    if not normalize:
+        if invert:
+            error_message = "Cannot invert image without normalization"
+            transforms_logger.critical(error_message)
+            raise ValueError(error_message)
+        return img
+    
     if img.ndim < 3:
         error_message = "Image needs to have at least 3 dimensions"
         transforms_logger.critical(error_message)
         raise ValueError(error_message)
 
-    img_norm = img if img.dtype=="float32" else img.astype(np.float32)
+    img_norm = img.astype(np.float32)
     if axis != -1 and axis != img_norm.ndim - 1:
         img_norm = np.moveaxis(img_norm, axis, -1)  # Move channel axis to last
 
@@ -584,6 +571,11 @@ def normalize_img(img, normalize=True, norm3D=True, invert=False, lowhigh=None,
             lowhigh = np.tile(lowhigh, (nchan, 1))  # Expand to per-channel bounds
         elif lowhigh.shape != (nchan, 2):
             error_message = "`lowhigh` must have shape (2,) or (nchan, 2)"
+            transforms_logger.critical(error_message)
+            raise ValueError(error_message)
+        # check that lowhigh values are valid
+        if np.any(lowhigh[:, 0] >= lowhigh[:, 1]):
+            error_message = "`lowhigh` lower bound must be less than upper bound for all channels"
             transforms_logger.critical(error_message)
             raise ValueError(error_message)
 
@@ -605,65 +597,62 @@ def normalize_img(img, normalize=True, norm3D=True, invert=False, lowhigh=None,
             img_norm[..., c] /= (upper - lower)
             cgood[c] = True
     else:
+        for c in range(nchan):
+            if np.ptp(img_norm[..., c]) > 1e-6:
+                cgood[c] = True
+
         # Apply sharpening and smoothing if specified
         if sharpen_radius > 0 or smooth_radius > 0:
-            img_norm = smooth_sharpen_img(
-                img_norm, sharpen_radius=sharpen_radius, smooth_radius=smooth_radius
-            )
+            for c in range(nchan):
+                if cgood[c]:
+                    img_norm[..., c] = smooth_sharpen_img(
+                        img_norm[..., c], sharpen_radius=sharpen_radius,
+                        smooth_radius=smooth_radius
+                    )
 
         # Apply tile-based normalization or standard normalization
         if tile_norm_blocksize > 0:
-            img_norm = normalize99_tile(
-                img_norm,
-                blocksize=tile_norm_blocksize,
-                lower=percentile[0],
-                upper=percentile[1],
-                smooth3D=tile_norm_smooth3D,
-                norm3D=norm3D,
-            )
-            cgood[:] = True
-        elif normalize:
+            for c in range(nchan):
+                if cgood[c]:
+                    img_norm[..., c] = normalize99_tile(
+                        img_norm[..., c],
+                        blocksize=tile_norm_blocksize,
+                        lower=percentile[0],
+                        upper=percentile[1],
+                        smooth3D=tile_norm_smooth3D,
+                        norm3D=norm3D,
+                    )
+        else:
             if img_norm.ndim == 3 or norm3D:  # i.e. if YXC, or ZYXC with norm3D=True
                 for c in range(nchan):
-                    if np.ptp(img_norm[..., c]) > 0.:
+                    if cgood[c]:
                         img_norm[..., c] = normalize99(
                             img_norm[..., c],
                             lower=percentile[0],
                             upper=percentile[1],
                             copy=False, downsample=True,
                         )
-                        cgood[c] = True
             else:  # i.e. if ZYXC with norm3D=False then per Z-slice
-                for z in range(img_norm.shape[0]):
-                    for c in range(nchan):
-                        if np.ptp(img_norm[z, ..., c]) > 0.:
+                for c in range(nchan):
+                    if cgood[c]:
+                        for z in range(img_norm.shape[0]):
                             img_norm[z, ..., c] = normalize99(
                                 img_norm[z, ..., c],
                                 lower=percentile[0],
                                 upper=percentile[1],
                                 copy=False, downsample=True,
                             )
-                            cgood[c] = True
-
 
     if invert:
-        if lowhigh is not None or tile_norm_blocksize > 0 or normalize:
-            for c in range(nchan):
-                if cgood[c]:
-                    img_norm[..., c] = 1 - img_norm[..., c]
-        else:
-            error_message = "Cannot invert image without normalization"
-            transforms_logger.critical(error_message)
-            raise ValueError(error_message)
-
+        for c in range(nchan):
+            if cgood[c]:
+                img_norm[..., c] = 1 - img_norm[..., c]
+    
     # The transformer can get confused if a channel is all 1's instead of all 0's:
     for i, chan_did_normalize in enumerate(cgood):
         if not chan_did_normalize:
-            if img_norm.ndim == 3:
-                img_norm[:, :, i] = 0
-            if img_norm.ndim == 4:
-                img_norm[:, :, :, i] = 0
-
+            img_norm[..., i] = 0
+            
     # Move channel axis back to the original position
     if axis != -1 and axis != img_norm.ndim - 1:
         img_norm = np.moveaxis(img_norm, -1, axis)

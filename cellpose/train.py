@@ -80,7 +80,7 @@ def _reshape_norm(data, channel_axis=None, normalize_params={"normalize": False}
         data = data_new
     if normalize_params["normalize"]:
         data = [
-            normalize_img(td, normalize=normalize_params, axis=0)
+            normalize_img(td, **normalize_params, axis=0)
             for td in data
         ]
     return data
@@ -123,7 +123,7 @@ def _reshape_norm_save(files, channels=None, channel_axis=None,
                                           channel_axis=channel_axis)
             td = td.transpose(2, 0, 1)
         if normalize_params["normalize"]:
-            td = normalize_img(td, normalize=normalize_params, axis=0)
+            td = normalize_img(td, **normalize_params, axis=0)
         fnew = os.path.splitext(str(f))[0] + "_cpnorm.tif"
         io.imsave(fnew, td)
         files_new.append(fnew)
@@ -370,14 +370,13 @@ def train_seg(net, train_data=None, train_labels=None, train_files=None,
 
     scale_range = 0.5 if scale_range is None else scale_range
 
-    if isinstance(normalize, dict):
-        normalize_params = {**models.normalize_default, **normalize}
-    elif not isinstance(normalize, bool):
-        raise ValueError("normalize parameter must be a bool or a dict")
-    else:
-        normalize_params = models.normalize_default
-        normalize_params["normalize"] = normalize
 
+    # normalize image
+    if not isinstance(normalize, (bool, dict)):
+        raise ValueError("normalize parameter must be a bool or a dict")
+    normalize_params = {**models.normalize_default, **(normalize if isinstance(normalize, dict) else {"normalize": normalize})}
+    train_logger.info(f">>> normalize params: {normalize_params}")
+    
     out = _process_train_test(train_data=train_data, train_labels=train_labels,
                               train_files=train_files, train_labels_files=train_labels_files,
                               train_probs=train_probs,

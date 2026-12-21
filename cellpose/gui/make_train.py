@@ -111,11 +111,17 @@ def main():
                                                     no_channels=True, interpolation=cv2.INTER_NEAREST).astype(masks.dtype)
 
             for k, img in enumerate(imgs):
-                if args.tile_norm:
-                    img = transforms.normalize99_tile(img, blocksize=args.tile_norm)
-                if args.sharpen_radius:
-                    img = transforms.smooth_sharpen_img(img,
-                                                        sharpen_radius=args.sharpen_radius)
+                if args.tile_norm or args.sharpen_radius:
+                    # filter and normalize each channel separately (img is Ly x Lx x nchan)
+                    img = img.astype(np.float32)
+                    for c in range(img.shape[-1]):
+                        if args.sharpen_radius:
+                            img[..., c] = transforms.smooth_sharpen_img(img[..., c],
+                                                                        sharpen_radius=args.sharpen_radius)
+                        if args.tile_norm:
+                            img[..., c] = transforms.normalize99_tile(img[..., c],
+                                                                      blocksize=args.tile_norm)
+                        
                 ly = 0 if Ly - crop_size <= 0 else np.random.randint(0, Ly - crop_size)
                 lx = 0 if Lx - crop_size <= 0 else np.random.randint(0, Lx - crop_size)
                 fname = os.path.join(dirname, f'train/{name0}_{npm[p]}_{k}.tif')
