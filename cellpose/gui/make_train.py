@@ -40,6 +40,9 @@ def main():
     input_img_args.add_argument(
         '--seg_masks', action='store_true', help=
         'use 3D masks saved in a _seg.npy file to create 2D _seg.npy files')
+    input_img_args.add_argument(
+        '--tiff_masks', action='store_true', help=
+        'use 3D masks saved in a _masks.tif file to create 2D _seg.npy files')
     
 
     # algorithm settings
@@ -93,6 +96,11 @@ def main():
                 masks0 = np.load(name.replace(".tif", "_seg.npy"), allow_pickle=True).item()["masks"].squeeze()
             except FileNotFoundError:
                 print(f'Warning: no segmentation masks found for {name}')
+        elif args.tiff_masks:
+            try:
+                masks0 = io.imread_3D(name.replace(".tif", "_masks.tif")).squeeze()
+            except FileNotFoundError:
+                print(f'Warning: no TIFF masks found for {name}')
 
         for p in range(3):
             img = img0.transpose(pm[p]).copy()
@@ -111,11 +119,9 @@ def main():
                                                     no_channels=True, interpolation=cv2.INTER_NEAREST).astype(masks.dtype)
 
             for k, img in enumerate(imgs):
-                if args.tile_norm:
-                    img = transforms.normalize99_tile(img, blocksize=args.tile_norm)
-                if args.sharpen_radius:
-                    img = transforms.smooth_sharpen_img(img,
-                                                        sharpen_radius=args.sharpen_radius)
+                img = transforms.normalize_img(img, tile_norm_blocksize=args.tile_norm,
+                                                sharpen_radius=args.sharpen_radius)
+                        
                 ly = 0 if Ly - crop_size <= 0 else np.random.randint(0, Ly - crop_size)
                 lx = 0 if Lx - crop_size <= 0 else np.random.randint(0, Lx - crop_size)
                 fname = os.path.join(dirname, f'train/{name0}_{npm[p]}_{k}.tif')
@@ -127,11 +133,11 @@ def main():
                         masks_crop = label(masks_crop)
                     except ImportError:
                         print("skimage not found, cannot relabel masks. Run `pip install scikit-image` to relabel and save masks.")
-                        flows = [np.zeros(masks_crop.shape, dtype="uint8"), 
-                                np.zeros((2, *masks_crop.shape), dtype="uint8"), 
-                                np.zeros(masks_crop.shape, dtype="float32")]
-                        io.masks_flows_to_seg(img_crop, masks_crop, flows, fname)
-                        
+                    flows = [np.zeros(masks_crop.shape, dtype="uint8"), 
+                            np.zeros((2, *masks_crop.shape), dtype="uint8"), 
+                            np.zeros(masks_crop.shape, dtype="float32")]
+                    io.masks_flows_to_seg(img_crop, masks_crop, flows, fname)
+                    
                 io.imsave(fname, img_crop)
 
 

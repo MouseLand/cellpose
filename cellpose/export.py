@@ -99,7 +99,7 @@ DEFAULT_NORMALIZE_PARAMS = {
     "sharpen_radius": 0,
     "smooth_radius": 0,
     "tile_norm_blocksize": 0,
-    "tile_norm_smooth3D": 1,
+    "tile_norm_smooth3D": 0,
     "invert": False,
 }
 IMAGE_URL = "http://www.cellpose.org/static/data/rgb_3D.tif"

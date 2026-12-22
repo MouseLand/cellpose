@@ -40,7 +40,7 @@ normalize_default = {
     "sharpen_radius": 0,
     "smooth_radius": 0,
     "tile_norm_blocksize": 0,
-    "tile_norm_smooth3D": 1,
+    "tile_norm_smooth3D": 0,
     "invert": False # TODO remove invert 
 }
 
@@ -183,12 +183,15 @@ class CellposeModel():
                 if None, z dimension is attempted to be automatically determined. Defaults to None.
             normalize (bool, optional): if True, normalize data so 0.0=1st percentile and 1.0=99th percentile of image intensities in each channel; 
                 can also pass dictionary of parameters (all keys are optional, default values shown): 
-                    - "lowhigh"=None : pass in normalization values for 0.0 and 1.0 as list [low, high] (if not None, all following parameters ignored)
-                    - "sharpen"=0 ; sharpen image with high pass filter, recommended to be 1/4-1/8 diameter of cells in pixels
-                    - "normalize"=True ; run normalization (if False, all following parameters ignored)
-                    - "percentile"=None : pass in percentiles to use as list [perc_low, perc_high]
-                    - "tile_norm_blocksize"=0 ; compute normalization in tiles across image to brighten dark areas, to turn on set to window size in pixels (e.g. 100)
-                    - "norm3D"=True ; compute normalization across entire z-stack rather than plane-by-plane in stitching mode.
+                    - "lowhigh"=None : pass in intensity values for 0.0 and 1.0 as list [low, high], or one pair per channel with shape (nchan, 2) (if not None, all other parameters except "normalize" and "invert" are ignored; ignored if "normalize"=False)
+                    - "normalize"=True : run normalization (if False, all following parameters are ignored)
+                    - "percentile"=None : percentiles to use for 0.0 and 1.0 as list [perc_low, perc_high]; None uses [1, 99]
+                    - "sharpen_radius"=0 : sharpen image with high pass filter of this radius in pixels, recommended to be 1/4-1/8 diameter of cells in pixels (0 = off)
+                    - "smooth_radius"=0 : smooth image with gaussian filter of this radius in pixels (0 = off)
+                    - "tile_norm_blocksize"=0 : compute normalization in tiles across image to brighten dark areas, to turn on set to tile size in pixels (e.g. 100) (0 = off)
+                    - "tile_norm_smooth3D"=0 : with tile normalization and "norm3D"=False in stitching mode, stddev in planes of gaussian smoothing of normalization values across z, e.g. 1-2 (0 = off)
+                    - "norm3D"=True : compute normalization across entire z-stack rather than plane-by-plane in stitching mode; always True if do_3D, and set to False when running multiple 2D images
+                    - "invert"=False : invert image after normalization (1 - x), for dark cells on a bright background
                 Defaults to True.
             rescale (float, optional): resize factor for each image, if None, set to 1.0;
                 (only used if diameter is None). Defaults to None.
@@ -269,18 +272,18 @@ class CellposeModel():
             rescale = 30. / diameter
 
         # normalize image
-        normalize_params = normalize_default
-        if isinstance(normalize, dict):
-            normalize_params = {**normalize_params, **normalize}
-        elif not isinstance(normalize, bool):
+        if not isinstance(normalize, (bool, dict)):
             raise ValueError("normalize parameter must be a bool or a dict")
-        else:
-            normalize_params["normalize"] = normalize
+        normalize_params = {**normalize_default, **(normalize if isinstance(normalize, dict) else {"normalize": normalize})}
             
         # pre-normalize if 3D stack for stitching or do_3D
         do_normalization = True if normalize_params["normalize"] else False
         if nimg > 1 and do_normalization and (stitch_threshold or do_3D):
-            normalize_params["norm3D"] = True if do_3D else normalize_params["norm3D"]
+            if do_3D and not normalize_params["norm3D"]:
+                models_logger.warning(
+                    "do_3D is True but normalize_params['norm3D'] is False, setting norm3D to True"
+                )
+                normalize_params["norm3D"] = True
             x = transforms.normalize_img(x, **normalize_params)
             do_normalization = False # do not normalize again
         else:
@@ -289,7 +292,14 @@ class CellposeModel():
                     "normalize_params['norm3D'] is True but do_3D is False and stitch_threshold=0, so setting to False"
                 )
                 normalize_params["norm3D"] = False
+            if (normalize_params["tile_norm_smooth3D"] > 0 and normalize_params["tile_norm_blocksize"] > 0
+                    and nimg > 1 and do_normalization):
+                models_logger.warning(
+                    "normalize_params['tile_norm_smooth3D'] > 0 but do_3D is False and stitch_threshold=0, so images are not a z-stack; setting tile_norm_smooth3D to 0"
+                )
+                normalize_params["tile_norm_smooth3D"] = 0
         if do_normalization:
+            models_logger.info(f"normalize_params: {normalize_params}")
             x = transforms.normalize_img(x, **normalize_params)
 
         dP, cellprob, styles = self._run_net(x, resample=resample, rescale=rescale,

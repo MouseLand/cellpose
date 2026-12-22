@@ -5,7 +5,8 @@ You can use tiffs or PNGs or JPEGs. We use the image loader from ``tifffile`` or
 ``cv2``. Single plane images can be formatted as nY x nX x channels or channels x nY x nX. 
 Then the `channels <settings.html#channels>`__ settings will take care of reshaping 
 the input appropriately for the network. Note the model also normalizes, by default, the input for 
-each channel so that 0 = 1st percentile of image values and 1 = 99th percentile.
+each channel so that 0 = 1st percentile of image values and 1 = 99th percentile
+(see :ref:`normalization` to change this).
 
 If you want to run multiple images in a directory, use the command line or a jupyter notebook to run cellpose.
 

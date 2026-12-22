@@ -1825,15 +1825,17 @@ class MainW(QMainWindow):
             print(
                 "GUI_WARNING: will use memory to create filtered image -- make sure to have RAM for this"
             )
-            img_norm = self.stack.copy()
-            if sharpen > 0 or smooth > 0:
-                img_norm = smooth_sharpen_img(self.stack, sharpen_radius=sharpen,
-                                              smooth_radius=smooth)
-
-            if tile_norm > 0:
-                img_norm = normalize99_tile(img_norm, blocksize=tile_norm,
-                                            lower=percentile[0], upper=percentile[1],
-                                            smooth3D=smooth3D, norm3D=norm3D)
+            img_norm = self.stack.astype(np.float32)
+            # filter and normalize each channel separately (stack is Lz x Ly x Lx x nchan)
+            for c in range(img_norm.shape[-1]):
+                if sharpen > 0 or smooth > 0:
+                    img_norm[..., c] = smooth_sharpen_img(img_norm[..., c],
+                                                          sharpen_radius=sharpen,
+                                                          smooth_radius=smooth)
+                if tile_norm > 0:
+                    img_norm[..., c] = normalize99_tile(img_norm[..., c], blocksize=tile_norm,
+                                                        lower=percentile[0], upper=percentile[1],
+                                                        smooth3D=smooth3D, norm3D=norm3D)
             # convert to 0->255
             img_norm_min = img_norm.min()
             img_norm_max = img_norm.max()

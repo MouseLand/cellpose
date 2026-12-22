@@ -105,8 +105,12 @@ Re-training a model
 When re-training, keep in mind that the normalization happens per image that you train on, and often these are image crops from full images. 
 These crops may look different after normalization than the full images. To approximate per-crop normalization on the full images, we have the option for 
 tile normalization that can be set in ``model.eval``: ``normalize={"tile_norm_blocksize": 128}``. Alternatively/additionally, you may want to change 
-the overall normalization scaling on the full images, e.g. ``normalize={"percentile": [3, 98]``. You can visualize how the normalization looks in 
-a notebook for example with ``from cellpose import transforms; plt.imshow(transforms.normalize99(img, lower=3, upper=98))``. The default 
-that will be used for training on the image crops is ``[1, 99]``. 
+the overall normalization scaling on the full images, e.g. ``normalize={"percentile": [3, 98]}``.
+
+``train.train_seg`` takes the same ``normalize`` argument as ``model.eval`` (``True``, ``False`` or a dictionary
+of settings), and applies it to the training and test images. The default is ``[1, 99]`` percentiles with no
+filtering. If you change the normalization for training, use the same settings when you run the model with
+``model.eval``. The GUI uses its normalization settings for both training and segmentation.
+To check what the normalized images look like, use ``transforms.normalize_img`` (see :ref:`normalization`).
 
 See :ref:`do3d` for info on training on 3D data.

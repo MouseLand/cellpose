@@ -56,6 +56,7 @@ Cellpose: a generalist algorithm for cellular segmentation
    gui
    inputs
    settings
+   normalization
    outputs
    do3d
    models
