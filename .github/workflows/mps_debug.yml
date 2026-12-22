@@ -29,4 +29,4 @@ jobs:
           curl -L https://osf.io/download/s52q3/ -o ~/.cellpose/data.zip
           unzip -q ~/.cellpose/data.zip -d ~/.cellpose
       - name: Compare CPU vs MPS
-        run: python debug_mps.py
+        run: python mps_debug.py
