@@ -98,7 +98,7 @@ def main():
                 print(f'Warning: no segmentation masks found for {name}')
         elif args.tiff_masks:
             try:
-                masks0 = io.imread_3D(name.replace(".tif", "_cp4_gt_masks.tif")).squeeze()
+                masks0 = io.imread_3D(name.replace(".tif", "_masks.tif")).squeeze()
             except FileNotFoundError:
                 print(f'Warning: no TIFF masks found for {name}')
 
